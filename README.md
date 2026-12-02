@@ -81,27 +81,80 @@ The SQLite database and scan report are generated locally and are not intended t
 - pip
 - Internet connectivity for external reconnaissance requests
 
+
 ## Installation
 
-Clone the repository:
+### Requirements
+
+- Python 3.10 or newer
+- pip
+- Git
+- Internet connectivity for external reconnaissance requests
+
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/cyber-Fad/subdomain-enumerator.git
 cd subdomain-enumerator
 ```
 
-Create and activate a virtual environment:
+### 2. Create a virtual environment
 
-```bash
-python3 -m venv venv
-source venv/bin/activate
+**Windows (PowerShell):**
+
+```powershell
+py -m venv .venv
 ```
 
-Install dependencies:
+**Linux / macOS:**
 
 ```bash
-pip install -r requirements.txt
+python3 -m venv .venv
 ```
+
+### 3. Activate the virtual environment
+
+**Windows (PowerShell):**
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If PowerShell blocks script execution, run:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+Then activate the environment again.
+
+**Windows (Command Prompt):**
+
+```cmd
+.venv\Scripts\activate.bat
+```
+
+**Linux / macOS:**
+
+```bash
+source .venv/bin/activate
+```
+
+### 4. Install dependencies
+
+Run on all platforms:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+### 5. Verify installation
+
+```bash
+python main.py --help
+```
+
+If the help menu displays the available commands, the installation was successful.
 
 ## Usage
 
@@ -191,8 +244,6 @@ The tests use synthetic domain names and documentation-only IP address ranges. T
 This tool is intended for educational purposes and authorised security assessments.
 
 Only scan domains and systems you own or have explicit permission to assess. Respect the agreed scope, applicable laws, and the terms of services used during reconnaissance.
-
-## Author
 
 ## Author
 
