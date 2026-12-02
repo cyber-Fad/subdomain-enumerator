@@ -86,7 +86,7 @@ The SQLite database and scan report are generated locally and are not intended t
 Clone the repository:
 
 ```bash
-git clone https://github.com/YOUR-USERNAME/subdomain-enumerator.git
+git clone https://github.com/cyber-Fad/subdomain-enumerator.git
 cd subdomain-enumerator
 ```
 
@@ -194,4 +194,8 @@ Only scan domains and systems you own or have explicit permission to assess. Res
 
 ## Author
 
-Developed as a practical Python cybersecurity project focused on reconnaissance, DNS analysis, and infrastructure change detection.
+## Author
+
+**cyber-Fad**
+
+Developed by Fad as a practical Python cybersecurity project focused on subdomain reconnaissance, DNS analysis, historical infrastructure monitoring, and infrastructure change detection.
