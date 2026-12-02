@@ -1,0 +1,545 @@
+import argparse
+import re
+import secrets
+import socket
+import sys
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import urlparse
+
+import dns.exception
+import dns.resolver
+import requests
+
+from database import (
+    initialise_database,
+    save_scan,
+    save_dns_observations,
+    compare_scans,
+    compare_dns_observations,
+    get_ip_changes,
+    group_infrastructure_changes,
+)
+
+
+# PROJECT PATHS
+BASE_DIR = Path(__file__).resolve().parent
+WORDLIST_PATH = BASE_DIR / "wordlist.txt"
+RESULTS_PATH = BASE_DIR / "results.txt"
+
+
+# DNS RECORD COLLECTION
+def get_dns_records(hostname):
+    record_types = ["A", "AAAA", "CNAME", "MX", "NS", "TXT"]
+
+    dns_records = {}
+    query_status = {}
+
+    for record_type in record_types:
+        try:
+            answers = dns.resolver.resolve(
+                hostname,
+                record_type,
+                lifetime=5
+            )
+
+            dns_records[record_type] = [
+                str(answer) for answer in answers
+            ]
+            query_status[record_type] = ("success", None)
+
+        except (
+            dns.resolver.NoAnswer,
+            dns.resolver.NXDOMAIN
+        ):
+            dns_records[record_type] = []
+            query_status[record_type] = ("no_answer", None)
+
+        except dns.exception.DNSException as error:
+            dns_records[record_type] = []
+            query_status[record_type] = ("error", str(error))
+
+    return dns_records, query_status
+
+
+# PASSIVE SUBDOMAIN DISCOVERY
+def get_passive_subdomains(domain):
+    url = "https://crt.sh/"
+    passive_subdomains = set()
+
+    print("\n[*] Searching Certificate Transparency logs...\n")
+
+    try:
+        response = requests.get(
+            url,
+            params={"q": f"%.{domain}", "output": "json"},
+            timeout=20
+        )
+        response.raise_for_status()
+        certificates = response.json()
+
+        for certificate in certificates:
+            names = certificate.get("name_value", "").splitlines()
+
+            for name in names:
+                name = name.strip().lower()
+
+                if name.startswith("*."):
+                    name = name[2:]
+
+                if name.endswith("." + domain):
+                    passive_subdomains.add(name)
+
+        print(
+            f"[+] Passive discovery found "
+            f"{len(passive_subdomains)} unique names."
+        )
+
+    except requests.RequestException as error:
+        print(f"[-] CT lookup failed: {error}")
+
+    except ValueError:
+        print("[-] Could not parse CT response.")
+
+    return passive_subdomains
+
+
+# CHECK FOR WILDCARD DNS
+def check_wildcard_dns(domain):
+    wildcard_ips = set()
+    wildcard_ip_counts = {}
+    wildcard_responses = 0
+    probe_count = 5
+
+    print("\n[*] Checking for wildcard DNS...\n")
+
+    for _ in range(probe_count):
+        random_label = secrets.token_hex(6)
+        random_subdomain = f"{random_label}.{domain}"
+
+        try:
+            ip = socket.gethostbyname(random_subdomain)
+            wildcard_ips.add(ip)
+            wildcard_ip_counts[ip] = wildcard_ip_counts.get(ip, 0) + 1
+            wildcard_responses += 1
+
+            print(
+                f"[!] Random hostname resolved: "
+                f"{random_subdomain} -> {ip}"
+            )
+
+        except socket.gaierror:
+            print(
+                f"[-] Random hostname did not resolve: "
+                f"{random_subdomain}"
+            )
+
+    consistent_ips = [
+        ip for ip, count in wildcard_ip_counts.items()
+        if count >= 2
+    ]
+
+    wildcard_detected = (
+        wildcard_responses >= 3
+        and len(consistent_ips) > 0
+    )
+
+    if wildcard_detected:
+        print("\n[!] Possible wildcard DNS detected.")
+        print(f"[!] Repeated IP addresses: {consistent_ips}")
+
+    elif wildcard_responses >= 3:
+        print("\n[!] Multiple random hostnames resolved.")
+        print("[!] No consistent IP pattern was found.")
+
+    else:
+        print("\n[+] Insufficient evidence of wildcard DNS.")
+
+    return wildcard_ips, wildcard_detected
+
+
+# NORMALISE AND VALIDATE TARGET
+def normalise_domain(user_input):
+    user_input = user_input.strip()
+
+    if not user_input:
+        raise ValueError("A target domain is required.")
+
+    if "://" not in user_input:
+        user_input = "http://" + user_input
+
+    parsed = urlparse(user_input)
+    domain = parsed.hostname
+
+    if domain:
+        domain = domain.lower()
+
+        if domain.startswith("www."):
+            domain = domain[4:]
+
+    domain_pattern = (
+        r"^(?=.{1,253}$)"
+        r"(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}"
+        r"[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$"
+    )
+
+    if not domain or not re.fullmatch(domain_pattern, domain):
+        raise ValueError("Invalid domain format.")
+
+    return domain
+
+
+# RUN A COMPLETE RECONNAISSANCE SCAN
+def run_scan(domain):
+    if not WORDLIST_PATH.is_file():
+        print("[-] Error: wordlist.txt was not found.")
+        return 1
+
+    print(f"\n[+] Target domain: {domain}")
+
+    # Collect root-domain DNS records.
+    print("\n[*] Collecting DNS records...\n")
+    dns_records, dns_query_status = get_dns_records(domain)
+
+    for record_type, records in dns_records.items():
+        status, error_message = dns_query_status[record_type]
+        print(f"[{record_type}]")
+
+        if status == "success":
+            for record in records:
+                print(f"    {record}")
+        elif status == "no_answer":
+            print("    No records returned.")
+        else:
+            print(f"    Query failed: {error_message}")
+
+    # Passive discovery and wildcard assessment.
+    passive_subdomains = get_passive_subdomains(domain)
+    wildcard_ips, wildcard_detected = check_wildcard_dns(domain)
+
+    # Combine passive and wordlist candidates, preserving their sources.
+    candidate_sources = {}
+
+    for subdomain in passive_subdomains:
+        candidate_sources.setdefault(subdomain, set()).add("CT")
+
+    with open(WORDLIST_PATH, "r", encoding="utf-8") as file:
+        for line in file:
+            label = line.strip()
+
+            if not label or label.startswith("#"):
+                continue
+
+            if not re.fullmatch(r"[a-zA-Z0-9-]+", label):
+                print(f"[-] Skipping invalid wordlist entry: {label}")
+                continue
+
+            subdomain = f"{label}.{domain}"
+            candidate_sources.setdefault(subdomain, set()).add("Wordlist")
+
+    print(
+        f"\n[*] Total unique candidates: "
+        f"{len(candidate_sources)}"
+    )
+
+    # Resolve candidates and check HTTP/HTTPS.
+    found_subdomains = []
+    print("\n[*] Starting subdomain verification...\n")
+
+    for subdomain in sorted(candidate_sources):
+        try:
+            ip = socket.gethostbyname(subdomain)
+
+            possible_wildcard = (
+                wildcard_detected and ip in wildcard_ips
+            )
+
+            result = {
+                "subdomain": subdomain,
+                "ip": ip,
+                "http": "No response",
+                "https": "No response",
+                "source": ", ".join(
+                    sorted(candidate_sources[subdomain])
+                ),
+                "wildcard": possible_wildcard
+            }
+            found_subdomains.append(result)
+
+            if possible_wildcard:
+                print(
+                    f"[?] Possible wildcard response: "
+                    f"{subdomain} -> {ip}"
+                )
+            else:
+                print(f"[+] Resolved: {subdomain} -> {ip}")
+
+            for protocol in ["http", "https"]:
+                url = f"{protocol}://{subdomain}"
+
+                try:
+                    response = requests.get(
+                        url,
+                        timeout=3,
+                        allow_redirects=True
+                    )
+                    status = response.status_code
+
+                    if protocol == "http":
+                        result["http"] = status
+                    else:
+                        result["https"] = status
+
+                    print(f"    [WEB] {url} -> Status: {status}")
+
+                except requests.RequestException:
+                    print(f"    [WEB] {url} -> No response")
+
+        except socket.gaierror:
+            print(f"[-] Not resolved: {subdomain}")
+
+    # Save scan and DNS observations.
+    scan_time = datetime.now().astimezone()
+    scan_time_text = scan_time.strftime("%Y-%m-%d %H:%M:%S %Z")
+
+    print("\n[*] Saving scan history and DNS observations...\n")
+
+    scan_id = save_scan(
+        domain,
+        scan_time_text,
+        found_subdomains
+    )
+
+    save_dns_observations(
+        scan_id,
+        domain,
+        dns_records,
+        dns_query_status
+    )
+
+    for result in found_subdomains:
+        hostname = result["subdomain"]
+        print(f"[*] Collecting DNS records for {hostname}")
+
+        hostname_dns_records, hostname_query_status = (
+            get_dns_records(hostname)
+        )
+
+        save_dns_observations(
+            scan_id,
+            hostname,
+            hostname_dns_records,
+            hostname_query_status
+        )
+
+    # Write the human-readable report.
+    with open(RESULTS_PATH, "w", encoding="utf-8") as output:
+        output.write(f"Scan Date: {scan_time_text}\n")
+        output.write("=" * 70 + "\n")
+
+        output.write("\nDNS RECORDS\n")
+        output.write("-" * 70 + "\n")
+
+        for record_type, records in dns_records.items():
+            status, error_message = dns_query_status[record_type]
+            output.write(f"\n{record_type} Records:\n")
+
+            if status == "success":
+                if records:
+                    for record in records:
+                        output.write(f"  {record}\n")
+                else:
+                    output.write("  Query succeeded; no values returned.\n")
+            elif status == "no_answer":
+                output.write("  No records returned.\n")
+            else:
+                output.write(f"  Query failed: {error_message}\n")
+
+        output.write("\nPASSIVE DISCOVERIES (CT LOGS)\n")
+        output.write("-" * 70 + "\n")
+
+        if passive_subdomains:
+            for subdomain in sorted(passive_subdomains):
+                output.write(f"{subdomain}\n")
+        else:
+            output.write("No passive discoveries returned.\n")
+
+        output.write("\nVERIFIED SUBDOMAINS\n")
+        output.write("-" * 70 + "\n")
+        output.write(
+            "SUBDOMAIN | IP ADDRESS | HTTP | HTTPS | SOURCE | WILDCARD\n"
+        )
+        output.write("-" * 70 + "\n")
+
+        for result in found_subdomains:
+            output.write(
+                f"{result['subdomain']} | "
+                f"{result['ip']} | "
+                f"{result['http']} | "
+                f"{result['https']} | "
+                f"{result['source']} | "
+                f"{result['wildcard']}\n"
+            )
+
+    print(f"\n[+] Results saved to {RESULTS_PATH}")
+    print(f"[+] Database scan ID: {scan_id}")
+    print(f"[+] Resolved subdomains: {len(found_subdomains)}")
+    print("[+] Scan completed.")
+
+    return 0
+
+
+# CLI COMMAND HANDLERS
+def run_compare(domain):
+    compare_scans(domain)
+    return 0
+
+
+def run_dns_diff(domain):
+    compare_dns_observations(domain)
+    return 0
+
+
+def run_ip_changes(domain):
+    changes = get_ip_changes(domain)
+
+    if not changes:
+        print("\n[=] No confirmed individual IP changes found.")
+        return 0
+
+    print("\n========== INDIVIDUAL IP CHANGES ==========")
+
+    for change in changes:
+        print(f"\nHostname: {change['hostname']}")
+        print(
+            f"Scans: #{change['previous_scan_id']} -> "
+            f"#{change['current_scan_id']}"
+        )
+
+        for ip_address in change["removed_ips"]:
+            print(f"    [-] Previous IP: {ip_address}")
+
+        for ip_address in change["added_ips"]:
+            print(f"    [+] Current IP:  {ip_address}")
+
+    print("\n===========================================")
+    return 0
+
+
+def run_infrastructure_analysis(domain):
+    changes = get_ip_changes(domain)
+    events = group_infrastructure_changes(changes)
+
+    if not events:
+        print(
+            "\n[=] No correlated infrastructure change patterns "
+            "were identified."
+        )
+        return 0
+
+    print("\n========== INFRASTRUCTURE CHANGE ANALYSIS ==========")
+
+    for event_number, event in enumerate(events, start=1):
+        print(f"\nEvent {event_number}: {event['event_type']}")
+        print(f"Previous shared IP: {event['previous_ip']}")
+        print(f"Current IPs: {', '.join(event['current_ips'])}")
+        print(f"Affected hostnames: {event['affected_host_count']}")
+        print(
+            f"Scan pair: #{event['previous_scan_id']} -> "
+            f"#{event['current_scan_id']}"
+        )
+
+        for item in event["hostname_changes"]:
+            print(
+                f"    {item['hostname']} -> "
+                f"{', '.join(item['current_ips'])}"
+            )
+
+    print(
+        "\n[!] These are correlated observations, not proof of "
+        "a coordinated migration or common ownership."
+    )
+    print("\n====================================================")
+    return 0
+
+
+def build_argument_parser():
+    parser = argparse.ArgumentParser(
+        description=(
+            "Subdomain reconnaissance and infrastructure change "
+            "analysis tool."
+        )
+    )
+
+    subparsers = parser.add_subparsers(
+        dest="command",
+        required=True
+    )
+
+    scan_parser = subparsers.add_parser(
+        "scan",
+        help="Run a new reconnaissance scan."
+    )
+    scan_parser.add_argument(
+        "domain",
+        help="Target domain, for example example.com"
+    )
+
+    compare_parser = subparsers.add_parser(
+        "compare",
+        help="Compare the two most recent scans."
+    )
+    compare_parser.add_argument("domain")
+
+    dns_parser = subparsers.add_parser(
+        "dns-diff",
+        help="Compare DNS observations between the two latest scans."
+    )
+    dns_parser.add_argument("domain")
+
+    ip_parser = subparsers.add_parser(
+        "ip-changes",
+        help="Extract individual A-record IP changes."
+    )
+    ip_parser.add_argument("domain")
+
+    infrastructure_parser = subparsers.add_parser(
+        "infrastructure",
+        help="Identify possible correlated infrastructure changes."
+    )
+    infrastructure_parser.add_argument("domain")
+
+    return parser
+
+
+def main():
+    parser = build_argument_parser()
+    args = parser.parse_args()
+
+    try:
+        domain = normalise_domain(args.domain)
+    except ValueError as error:
+        parser.error(str(error))
+
+    initialise_database()
+
+    if args.command == "scan":
+        return run_scan(domain)
+
+    if args.command == "compare":
+        return run_compare(domain)
+
+    if args.command == "dns-diff":
+        return run_dns_diff(domain)
+
+    if args.command == "ip-changes":
+        return run_ip_changes(domain)
+
+    if args.command == "infrastructure":
+        return run_infrastructure_analysis(domain)
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
