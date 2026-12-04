@@ -75,12 +75,6 @@ subdomain-enumerator/
 
 The SQLite database and scan report are generated locally and are not intended to be committed to the repository.
 
-## Requirements
-
-- Python 3.10 or newer
-- pip
-- Internet connectivity for external reconnaissance requests
-
 
 ## Installation
 
@@ -206,11 +200,36 @@ Groups related IP changes to identify possible infrastructure change patterns ac
 
 **Note:** Comparison commands require at least two stored scans for the target domain.
 
+
 ## Testing
 
 The project includes synthetic tests for its DNS comparison and infrastructure analysis functionality.
 
-Run the test suites:
+### Windows (PowerShell)
+
+```powershell
+$tests = @(
+    "test_dns_query_status.py",
+    "test_dns_observation_comparison.py",
+    "test_scan_comparison.py",
+    "test_infrastructure_analysis.py",
+    "test_ip_changes.py",
+    "test_shared_source_ip.py",
+    "test_multi_ip_changes.py"
+)
+
+foreach ($test in $tests) {
+    Write-Host "`n========== $test =========="
+    python $test
+
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "`n[!] Test failed: $test"
+        break
+    }
+}
+```
+
+### Linux / macOS (Bash)
 
 ```bash
 for test_file in \
@@ -227,6 +246,22 @@ done
 ```
 
 The tests use synthetic domain names and documentation-only IP address ranges. They exercise comparison logic without requiring real external targets.
+
+
+## Platform Verification
+
+The project has been tested in the following environments:
+
+- Kali Linux — Python 3.14.8
+- Windows — Python 3.15.2
+
+Windows verification included:
+- Dependency installation in a virtual environment.
+- CLI startup and help output.
+- A reconnaissance scan with DNS collection and SQLite persistence.
+- Successful execution of all seven regression test scripts.
+
+
 
 ## Limitations
 
