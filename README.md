@@ -75,7 +75,6 @@ subdomain-enumerator/
 
 The SQLite database and scan report are generated locally and are not intended to be committed to the repository.
 
-
 ## Installation
 
 ### Requirements
@@ -94,9 +93,9 @@ cd subdomain-enumerator
 
 ### 2. Create a virtual environment
 
-**Windows (PowerShell):**
+**Windows (PowerShell or Command Prompt):**
 
-```powershell
+```cmd
 py -m venv .venv
 ```
 
@@ -106,43 +105,41 @@ py -m venv .venv
 python3 -m venv .venv
 ```
 
-### 3. Activate the virtual environment
+### 3. Install dependencies
 
-**Windows (PowerShell):**
-
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
-
-If PowerShell blocks script execution, run:
-
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-```
-
-Then activate the environment again.
-
-**Windows (Command Prompt):**
+**Windows (PowerShell or Command Prompt):**
 
 ```cmd
-.venv\Scripts\activate.bat
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 **Linux / macOS:**
+
+First activate the virtual environment:
 
 ```bash
 source .venv/bin/activate
 ```
 
-### 4. Install dependencies
-
-Run on all platforms:
+Then install the dependencies:
 
 ```bash
 python -m pip install -r requirements.txt
 ```
 
-### 5. Verify installation
+**Linux / macOS note:** Create and manage the virtual environment as your normal user. Avoid using `sudo` to create the virtual environment or install its dependencies.
+
+**Windows note:** Windows commands use the virtual environment's Python executable directly. This avoids the need to activate `Activate.ps1` or change PowerShell's execution policy.
+
+### 4. Verify installation
+
+**Windows (PowerShell or Command Prompt):**
+
+```cmd
+.\.venv\Scripts\python.exe main.py --help
+```
+
+**Linux / macOS:**
 
 ```bash
 python main.py --help
@@ -152,7 +149,17 @@ If the help menu displays the available commands, the installation was successfu
 
 ## Usage
 
-Display available commands:
+The examples below use `python` after virtual environment activation on Linux/macOS.
+
+On Windows (PowerShell or Command Prompt), use:
+
+```cmd
+.\.venv\Scripts\python.exe
+```
+
+in place of `python` when executing the commands.
+
+### Display available commands
 
 ```bash
 python main.py --help
@@ -200,14 +207,19 @@ Groups related IP changes to identify possible infrastructure change patterns ac
 
 **Note:** Comparison commands require at least two stored scans for the target domain.
 
-
 ## Testing
 
-The project includes synthetic tests for its DNS comparison and infrastructure analysis functionality.
+The project includes seven synthetic regression test scripts covering DNS comparison, scan comparison, IP change extraction, and infrastructure change analysis.
+
+The tests use synthetic domain names and documentation-only IP address ranges. They exercise comparison logic without requiring real external targets.
 
 ### Windows (PowerShell)
 
+Run the following from the project directory:
+
 ```powershell
+$python = ".\.venv\Scripts\python.exe"
+
 $tests = @(
     "test_dns_query_status.py",
     "test_dns_observation_comparison.py",
@@ -220,7 +232,7 @@ $tests = @(
 
 foreach ($test in $tests) {
     Write-Host "`n========== $test =========="
-    python $test
+    & $python $test
 
     if ($LASTEXITCODE -ne 0) {
         Write-Host "`n[!] Test failed: $test"
@@ -229,7 +241,19 @@ foreach ($test in $tests) {
 }
 ```
 
+### Windows (Command Prompt)
+
+Run the following from the project directory:
+
+```cmd
+for %T in (test_dns_query_status.py test_dns_observation_comparison.py test_scan_comparison.py test_infrastructure_analysis.py test_ip_changes.py test_shared_source_ip.py test_multi_ip_changes.py) do .\.venv\Scripts\python.exe %T
+```
+
+If you place this command in a `.bat` file, use `%%T` instead of `%T`.
+
 ### Linux / macOS (Bash)
+
+Ensure the virtual environment is activated, then run:
 
 ```bash
 for test_file in \
@@ -245,23 +269,23 @@ do
 done
 ```
 
-The tests use synthetic domain names and documentation-only IP address ranges. They exercise comparison logic without requiring real external targets.
-
-
 ## Platform Verification
 
 The project has been tested in the following environments:
 
 - Kali Linux — Python 3.14.8
-- Windows — Python 3.15.2
+- Windows — Python 3.15.2 (PowerShell and Command Prompt)
 
 Windows verification included:
+
+- Repository cloning and virtual environment creation.
 - Dependency installation in a virtual environment.
 - CLI startup and help output.
 - A reconnaissance scan with DNS collection and SQLite persistence.
+- Execution of comparison commands.
 - Successful execution of all seven regression test scripts.
 
-
+A separate fresh-clone test was also performed using Windows Command Prompt. The repository was cloned into a new directory, a new virtual environment was created, dependencies were installed, and the CLI help command was verified. All seven regression test scripts subsequently passed in that fresh environment.
 
 ## Limitations
 
