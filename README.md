@@ -251,7 +251,7 @@ Uses the latest stored DNS snapshot to display CNAME-based provider hints and, w
 python main.py takeover-check example.com
 ```
 
-Checks CNAME observations from the latest stored scan against a small curated set of provider-specific fingerprints. It includes unresolved CNAME candidates where the scan retained their DNS evidence.
+Checks CNAME observations from the latest stored scan against a small curated set of provider-specific fingerprints. It includes unresolved CNAME candidates where the scan retained their DNS evidence. Run a fresh scan after updating to collect this new unresolved-CNAME evidence; older scans cannot be backfilled with records that were not previously queried.
 
 **Note:** Comparison commands require at least two stored scans for the target domain. The `providers` and `takeover-check` commands require at least one stored scan.
 
@@ -339,7 +339,7 @@ Windows verification included:
 - Execution of comparison commands.
 - Successful execution of the seven original regression test scripts.
 
-A separate fresh-clone test was also performed using Windows Command Prompt. The repository was cloned into a new directory, a new virtual environment was created, dependencies were installed, and the CLI help command was verified. All seven original regression test scripts subsequently passed in that fresh environment. The three provider/takeover/snapshot regression tests added in this development branch are covered by the new GitHub Actions workflow; they still require verification on Kali Linux and Windows before making platform-specific claims.
+A separate fresh-clone test was also performed using Windows Command Prompt. The repository was cloned into a new directory, a new virtual environment was created, dependencies were installed, and the CLI help command was verified. All seven original regression test scripts subsequently passed in that fresh environment. The three provider/takeover/snapshot regression tests added in this development branch passed in GitHub Actions on Ubuntu with Python 3.12. They still require verification on Kali Linux and Windows before making platform-specific claims.
 
 ## Limitations
 
