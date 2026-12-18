@@ -621,10 +621,6 @@ def compare_dns_observations(domain):
     return result
 
 
-if __name__ == "__main__":
-    initialise_database()
-
-
 
 # LOAD THE LATEST STORED DNS SNAPSHOT FOR PROVIDER AND TAKEOVER ANALYSIS
 def get_latest_dns_snapshot(domain):
@@ -700,3 +696,7 @@ def get_latest_dns_snapshot(domain):
         "cname_observations": cname_observations,
         "ip_addresses": ip_addresses,
     }
+
+
+if __name__ == "__main__":
+    initialise_database()
