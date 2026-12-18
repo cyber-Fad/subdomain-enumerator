@@ -187,25 +187,35 @@ cdncheck -version
 
 The project can retrieve configured DNS records for a Cloudflare zone through the Cloudflare DNS Records API. This is useful when proxied records or CNAME flattening mean that public DNS responses do not expose the configured CNAME target.
 
-The integration is read-only. It uses the DNS Records list endpoint and does not create, edit, or delete DNS records. Create a custom Cloudflare API token with:
+The integration is read-only. It uses two GET endpoints and never creates, edits, or deletes Cloudflare resources.
 
-- **Permission:** Zone / DNS / Read
-- **Zone Resources:** Include / Specific zone / the zone you intend to assess
+For automatic zone discovery by domain, create a custom API token with these permissions:
 
-The token only needs DNS Read for the record-list endpoint. Keep the token secret; do not paste it into source code, commit it, or store it in the repository. See the [Cloudflare List DNS Records API documentation](https://developers.cloudflare.com/api/dns/records/methods/list/) and [Cloudflare API authentication guidance](https://developers.cloudflare.com/fundamentals/api/how-to/make-api-calls/).
+- **Permission 1:** Zone / Zone / Read (the List Zones API permission is named `Zone Zone Read`).
+- **Permission 2:** Zone / DNS / Read.
+- **Zone Resources:** Include the zones the tool is allowed to inspect. Select the specific zones for least privilege, or all zones in the relevant account if you want to use the same token for several domains in that account.
 
-Set the credentials in the current terminal session. The first command prompts without echoing the token, so it is not placed directly in shell history:
+The first permission lets the tool look up which accessible zone exactly matches the domain. The second lets it list DNS records in that zone. A token can be reused for multiple zones within its configured resource scope; it cannot read zones in accounts or zones to which it has not been granted access.
+
+If you prefer to supply a known zone ID yourself, set only the DNS Read permission and configure the optional `CLOUDFLARE_ZONE_ID` override. In that mode, the tool skips the List Zones lookup and calls the DNS Records endpoint directly.
+
+Keep the token secret; do not paste it into source code, commit it, or store it in the repository. See the [Cloudflare List Zones API documentation](https://developers.cloudflare.com/api/zones/methods/list/), [Cloudflare List DNS Records API documentation](https://developers.cloudflare.com/api/dns/records/methods/list/), and [Cloudflare API authentication guidance](https://developers.cloudflare.com/fundamentals/api/how-to/make-api-calls/).
+
+Set the token in the current terminal session. This prompt does not echo the token or place it directly in shell history:
 
 ```bash
 read -rsp "Cloudflare API token: " CLOUDFLARE_API_TOKEN
 echo
 export CLOUDFLARE_API_TOKEN
+```
+
+Normally, no Zone ID environment variable is needed. To deliberately pin the integration to a known zone and skip zone discovery, you may additionally set:
+
+```bash
 export CLOUDFLARE_ZONE_ID="YOUR_ZONE_ID"
 ```
 
-Copy the Zone ID from the relevant zone's Cloudflare dashboard. These environment variables are only available to the current shell session unless you choose to configure them separately.
-
-The integration filters returned records to the requested domain and displays selected DNS record fields. It does not save API inventory records into the public-DNS scan history, preserving the distinction between the two sources.
+These environment variables are available only to the current shell session unless you configure them separately. The integration filters the returned records to the requested domain and does not save API inventory records into public-DNS scan history.
 
 ## Usage
 
@@ -295,7 +305,7 @@ Cloudflare's configured DNS records:
 python main.py takeover-check example.com --cloudflare
 ```
 
-The default command checks CNAME observations from the latest stored scan. The optional `--cloudflare` switch retrieves the current zone inventory and checks its configured CNAME targets instead. This mode requires `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID`. Cloudflare-sourced records are analysed live and are not merged into the public-DNS scan history.
+The default command checks CNAME observations from the latest stored scan. The optional `--cloudflare` switch retrieves the current zone inventory and checks its configured CNAME targets instead. It requires `CLOUDFLARE_API_TOKEN`. By default, the tool discovers the matching zone automatically; `CLOUDFLARE_ZONE_ID` is an optional override that skips zone discovery. Cloudflare-sourced records are analysed live and are not merged into the public-DNS scan history.
 
 Both modes use a small curated set of provider-specific fingerprints. A finding is a potential indicator, not proof of exploitability; a negative result does not prove that a hostname is safe.
 
