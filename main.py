@@ -32,6 +32,7 @@ from cloudflare_dns import (
     fetch_zone_records,
     filter_records_for_domain,
     get_cloudflare_credentials,
+    find_zone_id_by_name,
 )
 
 
@@ -510,8 +511,15 @@ def run_provider_analysis(domain):
 
 
 def load_cloudflare_records(domain):
-    """Retrieve read-only Cloudflare DNS records for the requested domain."""
-    api_token, zone_id = get_cloudflare_credentials()
+    """Retrieve read-only records, discovering the zone from the domain."""
+    api_token, configured_zone_id = get_cloudflare_credentials()
+
+    # An explicit zone ID is an optional override. By default, discover the
+    # exact zone name through Cloudflare's read-only List Zones endpoint.
+    zone_id = configured_zone_id or find_zone_id_by_name(
+        domain,
+        api_token,
+    )
     zone_records = fetch_zone_records(api_token, zone_id)
     return filter_records_for_domain(zone_records, domain)
 
