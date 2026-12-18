@@ -29,6 +29,9 @@ jobs:
       - name: Initialise test database
         run: python -c "from database import initialise_database; initialise_database()"
 
+      - name: Verify CLI help
+        run: python main.py --help
+
       - name: Run regression tests
         run: |
           set -e
