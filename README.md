@@ -23,6 +23,9 @@ The project combines basic subdomain enumeration with historical DNS comparison 
 - **DNS record comparison:** Identifies added and removed DNS records between scans.
 - **IP change analysis:** Extracts individual A-record IP address changes, including multiple IP addresses per hostname.
 - **Infrastructure change correlation:** Groups related hostname changes based on shared previous IP addresses to identify possible infrastructure change patterns.
+- **CDN/cloud/WAF context:** Adds optional ProjectDiscovery cdncheck enrichment and conservative CNAME-based provider hints. Provider matches add context to shared-IP correlations; they do not establish common ownership.
+- **Subdomain takeover indicators:** Checks stored CNAME observations against a small, curated set of provider-specific dangling-resource indicators. Findings are labelled as potential candidates and require manual validation.
+- **Unresolved CNAME preservation:** Retains CNAME evidence for candidate hostnames that do not resolve through IPv4, so they remain available for provider and takeover analysis.
 
 ## Infrastructure Change Analysis
 
@@ -53,6 +56,8 @@ This is reported as a possible shared-source infrastructure change event.
 - Regular expressions
 - pathlib
 - urllib.parse
+- JSON and subprocess (for optional cdncheck integration)
+- ProjectDiscovery cdncheck (optional external utility)
 
 ## Project Structure
 
@@ -60,10 +65,15 @@ This is reported as a possible shared-source infrastructure change event.
 subdomain-enumerator/
 ├── main.py
 ├── database.py
+├── provider_detection.py
+├── takeover_detection.py
 ├── wordlist.txt
 ├── requirements.txt
 ├── README.md
 ├── .gitignore
+├── test_provider_detection.py
+├── test_takeover_detection.py
+├── test_latest_dns_snapshot.py
 ├── test_dns_query_status.py
 ├── test_dns_observation_comparison.py
 ├── test_scan_comparison.py
@@ -147,6 +157,28 @@ python main.py --help
 
 If the help menu displays the available commands, the installation was successful.
 
+## Optional CDN / cloud provider enrichment
+
+The `providers` command can use ProjectDiscovery's `cdncheck` utility for IP- and DNS-based CDN, cloud, and WAF provider identification.
+
+The utility is optional. Without it, the project still reports its local CNAME-based provider hints.
+
+Install `cdncheck` using the instructions in its official repository:
+
+<https://github.com/projectdiscovery/cdncheck>
+
+The upstream installation command is:
+
+```bash
+go install -v github.com/projectdiscovery/cdncheck/cmd/cdncheck@latest
+```
+
+The required Go version can change; follow the current upstream installation requirements. Ensure the Go binary directory (normally `$(go env GOPATH)/bin`) is included in your `PATH`, then verify:
+
+```bash
+cdncheck -version
+```
+
 ## Usage
 
 The examples below use `python` after virtual environment activation on Linux/macOS.
@@ -203,13 +235,29 @@ Displays individual A-record IP changes, including multiple removed and added IP
 python main.py infrastructure example.com
 ```
 
-Groups related IP changes to identify possible infrastructure change patterns across hostnames.
+Groups related IP changes to identify possible infrastructure change patterns across hostnames. When `cdncheck` is available, the command also checks the previous shared IP addresses and displays provider context to help interpret CDN/cloud-related correlations.
 
-**Note:** Comparison commands require at least two stored scans for the target domain.
+### 6. Identify CDN, cloud, and WAF providers
+
+```bash
+python main.py providers example.com
+```
+
+Uses the latest stored DNS snapshot to display CNAME-based provider hints and, when installed, external `cdncheck` detections.
+
+### 7. Check for potential subdomain takeover indicators
+
+```bash
+python main.py takeover-check example.com
+```
+
+Checks CNAME observations from the latest stored scan against a small curated set of provider-specific fingerprints. It includes unresolved CNAME candidates where the scan retained their DNS evidence.
+
+**Note:** Comparison commands require at least two stored scans for the target domain. The `providers` and `takeover-check` commands require at least one stored scan.
 
 ## Testing
 
-The project includes seven synthetic regression test scripts covering DNS comparison, scan comparison, IP change extraction, and infrastructure change analysis.
+The project includes ten synthetic regression test scripts covering DNS comparison, scan comparison, IP change extraction, infrastructure change analysis, provider detection, takeover indicators, and retention of unresolved CNAME observations.
 
 The tests use synthetic domain names and documentation-only IP address ranges. They exercise comparison logic without requiring real external targets.
 
@@ -227,7 +275,10 @@ $tests = @(
     "test_infrastructure_analysis.py",
     "test_ip_changes.py",
     "test_shared_source_ip.py",
-    "test_multi_ip_changes.py"
+    "test_multi_ip_changes.py",
+    "test_provider_detection.py",
+    "test_takeover_detection.py",
+    "test_latest_dns_snapshot.py"
 )
 
 foreach ($test in $tests) {
@@ -246,7 +297,7 @@ foreach ($test in $tests) {
 Run the following from the project directory:
 
 ```cmd
-for %T in (test_dns_query_status.py test_dns_observation_comparison.py test_scan_comparison.py test_infrastructure_analysis.py test_ip_changes.py test_shared_source_ip.py test_multi_ip_changes.py) do .\.venv\Scripts\python.exe %T
+for %T in (test_dns_query_status.py test_dns_observation_comparison.py test_scan_comparison.py test_infrastructure_analysis.py test_ip_changes.py test_shared_source_ip.py test_multi_ip_changes.py test_provider_detection.py test_takeover_detection.py test_latest_dns_snapshot.py) do .\.venv\Scripts\python.exe %T
 ```
 
 If you place this command in a `.bat` file, use `%%T` instead of `%T`.
@@ -263,7 +314,10 @@ test_scan_comparison.py \
 test_infrastructure_analysis.py \
 test_ip_changes.py \
 test_shared_source_ip.py \
-test_multi_ip_changes.py
+test_multi_ip_changes.py \
+test_provider_detection.py \
+test_takeover_detection.py \
+test_latest_dns_snapshot.py
 do
     python "$test_file" || break
 done
@@ -297,12 +351,20 @@ A separate fresh-clone test was also performed using Windows Command Prompt. The
 - DNS comparison is performed only when the relevant query statuses are comparable.
 - HTTP/HTTPS status checks do not identify every service or vulnerability exposed by a host.
 - Shared IP addresses and correlated DNS changes do not prove common ownership or coordinated infrastructure changes.
+- CDN/cloud/WAF identification is enrichment, not origin discovery. A provider match does not identify the origin server or prove that different hostnames share an owner.
+- CNAME provider suffix matches are hints and may be incomplete or outdated.
+- Takeover checks cover only a small curated fingerprint subset. A positive result is a potential indicator, not proof of exploitability; a negative result does not prove that a hostname is safe.
+- Takeover checks perform DNS lookups for candidate CNAME targets and limited HTTP/HTTPS checks for applicable fingerprints. Use them only within an authorised assessment scope.
 
 ## Responsible Use
 
 This tool is intended for educational purposes and authorised security assessments.
 
 Only scan domains and systems you own or have explicit permission to assess. Respect the agreed scope, applicable laws, and the terms of services used during reconnaissance.
+
+## Fingerprint attribution
+
+A small subset of provider CNAME patterns and dangling-resource fingerprints is adapted from [EdOverflow/can-i-take-over-xyz](https://github.com/EdOverflow/can-i-take-over-xyz), which is licensed under [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/). The entries used here have been selected and adapted; the upstream project does not endorse this tool.
 
 ## Author
 
