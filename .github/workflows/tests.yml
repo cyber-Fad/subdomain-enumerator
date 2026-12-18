@@ -1,0 +1,53 @@
+name: Python tests
+
+on:
+  push:
+    branches:
+      - main
+      - feature/provider-takeover-analysis
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  regression-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Initialise test database
+        run: python -c "from database import initialise_database; initialise_database()"
+
+      - name: Verify CLI help
+        run: python main.py --help
+
+      - name: Run regression tests
+        run: |
+          set -e
+          for test_file in \
+            test_dns_query_status.py \
+            test_dns_observation_comparison.py \
+            test_scan_comparison.py \
+            test_infrastructure_analysis.py \
+            test_ip_changes.py \
+            test_shared_source_ip.py \
+            test_multi_ip_changes.py \
+            test_provider_detection.py \
+            test_takeover_detection.py \
+            test_latest_dns_snapshot.py \
+            test_cloudflare_dns.py
+          do
+            echo "========== $test_file =========="
+            python "$test_file"
+          done
