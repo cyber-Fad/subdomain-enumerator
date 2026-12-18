@@ -337,9 +337,9 @@ Windows verification included:
 - CLI startup and help output.
 - A reconnaissance scan with DNS collection and SQLite persistence.
 - Execution of comparison commands.
-- Successful execution of all seven regression test scripts.
+- Successful execution of the seven original regression test scripts.
 
-A separate fresh-clone test was also performed using Windows Command Prompt. The repository was cloned into a new directory, a new virtual environment was created, dependencies were installed, and the CLI help command was verified. All seven regression test scripts subsequently passed in that fresh environment.
+A separate fresh-clone test was also performed using Windows Command Prompt. The repository was cloned into a new directory, a new virtual environment was created, dependencies were installed, and the CLI help command was verified. All seven original regression test scripts subsequently passed in that fresh environment. The three provider/takeover/snapshot regression tests added in this development branch are covered by the new GitHub Actions workflow; they still require verification on Kali Linux and Windows before making platform-specific claims.
 
 ## Limitations
 
