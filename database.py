@@ -623,3 +623,80 @@ def compare_dns_observations(domain):
 
 if __name__ == "__main__":
     initialise_database()
+
+
+
+# LOAD THE LATEST STORED DNS SNAPSHOT FOR PROVIDER AND TAKEOVER ANALYSIS
+def get_latest_dns_snapshot(domain):
+    """Return DNS observations from the latest scan for one domain.
+
+    CNAME observations are retained even when the hostname has no IPv4
+    address, allowing later analysis of unresolved aliases.
+    """
+    connection = sqlite3.connect(DATABASE_PATH)
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute("""
+            SELECT scan_id, scan_time
+            FROM scans
+            WHERE domain = ?
+            ORDER BY scan_id DESC
+            LIMIT 1
+        """, (domain,))
+        scan = cursor.fetchone()
+
+        if scan is None:
+            return None
+
+        scan_id, scan_time = scan
+
+        cursor.execute("""
+            SELECT hostname, record_type, record_value
+            FROM dns_observations
+            WHERE scan_id = ?
+              AND record_type IN ('A', 'AAAA', 'CNAME')
+            ORDER BY hostname, record_type, record_value
+        """, (scan_id,))
+
+        records = {}
+        for hostname, record_type, record_value in cursor.fetchall():
+            records.setdefault(hostname, {}).setdefault(
+                record_type, set()
+            ).add(record_value)
+
+    finally:
+        connection.close()
+
+    cname_records = {
+        hostname: sorted(values.get("CNAME", set()))
+        for hostname, values in records.items()
+        if values.get("CNAME")
+    }
+
+    cname_observations = [
+        {
+            "hostname": hostname,
+            "cname_target": target,
+        }
+        for hostname, targets in sorted(cname_records.items())
+        for target in targets
+    ]
+
+    ip_addresses = {
+        hostname: {
+            record_type: sorted(values.get(record_type, set()))
+            for record_type in ("A", "AAAA")
+        }
+        for hostname, values in records.items()
+    }
+
+    return {
+        "domain": domain,
+        "scan_id": scan_id,
+        "scan_time": scan_time,
+        "hostnames": sorted(records),
+        "cname_records": cname_records,
+        "cname_observations": cname_observations,
+        "ip_addresses": ip_addresses,
+    }
