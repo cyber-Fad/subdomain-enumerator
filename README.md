@@ -26,6 +26,8 @@ The project combines basic subdomain enumeration with historical DNS comparison 
 - **CDN/cloud/WAF context:** Adds optional ProjectDiscovery cdncheck enrichment and conservative CNAME-based provider hints. Provider matches add context to shared-IP correlations; they do not establish common ownership.
 - **Subdomain takeover indicators:** Checks stored CNAME observations against a small, curated set of provider-specific dangling-resource indicators. Findings are labelled as potential candidates and require manual validation.
 - **Unresolved CNAME preservation:** Retains CNAME evidence for candidate hostnames that do not resolve through IPv4, so they remain available for provider and takeover analysis.
+- **Read-only Cloudflare DNS inventory:** Optionally retrieves configured records for a Cloudflare zone using a DNS Read API token. These records remain separate from public DNS observations.
+- **Cloudflare-backed takeover checks:** Can analyse configured Cloudflare CNAME targets, including records that public DNS responses do not expose because of proxying or CNAME flattening.
 
 ## Infrastructure Change Analysis
 
@@ -67,6 +69,7 @@ subdomain-enumerator/
 ├── database.py
 ├── provider_detection.py
 ├── takeover_detection.py
+├── cloudflare_dns.py
 ├── wordlist.txt
 ├── requirements.txt
 ├── README.md
@@ -74,6 +77,7 @@ subdomain-enumerator/
 ├── test_provider_detection.py
 ├── test_takeover_detection.py
 ├── test_latest_dns_snapshot.py
+├── test_cloudflare_dns.py
 ├── test_dns_query_status.py
 ├── test_dns_observation_comparison.py
 ├── test_scan_comparison.py
@@ -179,6 +183,30 @@ The required Go version can change; follow the current upstream installation req
 cdncheck -version
 ```
 
+## Optional Cloudflare DNS inventory
+
+The project can retrieve configured DNS records for a Cloudflare zone through the Cloudflare DNS Records API. This is useful when proxied records or CNAME flattening mean that public DNS responses do not expose the configured CNAME target.
+
+The integration is read-only. It uses the DNS Records list endpoint and does not create, edit, or delete DNS records. Create a custom Cloudflare API token with:
+
+- **Permission:** Zone / DNS / Read
+- **Zone Resources:** Include / Specific zone / the zone you intend to assess
+
+The token only needs DNS Read for the record-list endpoint. Keep the token secret; do not paste it into source code, commit it, or store it in the repository. See the [Cloudflare List DNS Records API documentation](https://developers.cloudflare.com/api/dns/records/methods/list/) and [Cloudflare API authentication guidance](https://developers.cloudflare.com/fundamentals/api/how-to/make-api-calls/).
+
+Set the credentials in the current terminal session. The first command prompts without echoing the token, so it is not placed directly in shell history:
+
+```bash
+read -rsp "Cloudflare API token: " CLOUDFLARE_API_TOKEN
+echo
+export CLOUDFLARE_API_TOKEN
+export CLOUDFLARE_ZONE_ID="YOUR_ZONE_ID"
+```
+
+Copy the Zone ID from the relevant zone's Cloudflare dashboard. These environment variables are only available to the current shell session unless you choose to configure them separately.
+
+The integration filters returned records to the requested domain and displays selected DNS record fields. It does not save API inventory records into the public-DNS scan history, preserving the distinction between the two sources.
+
 ## Usage
 
 The examples below use `python` after virtual environment activation on Linux/macOS.
@@ -245,19 +273,37 @@ python main.py providers example.com
 
 Uses the latest stored DNS snapshot to display CNAME-based provider hints and, when installed, external `cdncheck` detections.
 
-### 7. Check for potential subdomain takeover indicators
+### 7. Inspect the Cloudflare DNS inventory (optional)
+
+```bash
+python main.py cloudflare-dns example.com
+```
+
+Retrieves and displays the records configured in the Cloudflare zone using the read-only API credentials described above. Check the returned hostnames and CNAME targets before interpreting any takeover result.
+
+### 8. Check for potential subdomain takeover indicators
+
+Public DNS observations from the latest stored scan:
 
 ```bash
 python main.py takeover-check example.com
 ```
 
-Checks CNAME observations from the latest stored scan against a small curated set of provider-specific fingerprints. It includes unresolved CNAME candidates where the scan retained their DNS evidence. Run a fresh scan after updating to collect this new unresolved-CNAME evidence; older scans cannot be backfilled with records that were not previously queried.
+Cloudflare's configured DNS records:
 
-**Note:** Comparison commands require at least two stored scans for the target domain. The `providers` and `takeover-check` commands require at least one stored scan.
+```bash
+python main.py takeover-check example.com --cloudflare
+```
+
+The default command checks CNAME observations from the latest stored scan. The optional `--cloudflare` switch retrieves the current zone inventory and checks its configured CNAME targets instead. This mode requires `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ZONE_ID`. Cloudflare-sourced records are analysed live and are not merged into the public-DNS scan history.
+
+Both modes use a small curated set of provider-specific fingerprints. A finding is a potential indicator, not proof of exploitability; a negative result does not prove that a hostname is safe.
+
+**Note:** Comparison commands require at least two stored scans. The `providers` command and the default `takeover-check` mode require at least one stored scan. Cloudflare inventory commands require the optional API credentials.
 
 ## Testing
 
-The project includes ten synthetic regression test scripts covering DNS comparison, scan comparison, IP change extraction, infrastructure change analysis, provider detection, takeover indicators, and retention of unresolved CNAME observations.
+The project includes eleven synthetic regression test scripts covering DNS comparison, scan comparison, IP change extraction, infrastructure change analysis, provider detection, takeover indicators, retention of unresolved CNAME observations, and Cloudflare DNS API handling.
 
 The tests use synthetic domain names and documentation-only IP address ranges. They exercise comparison logic without requiring real external targets.
 
@@ -278,7 +324,8 @@ $tests = @(
     "test_multi_ip_changes.py",
     "test_provider_detection.py",
     "test_takeover_detection.py",
-    "test_latest_dns_snapshot.py"
+    "test_latest_dns_snapshot.py",
+    "test_cloudflare_dns.py"
 )
 
 foreach ($test in $tests) {
@@ -297,7 +344,7 @@ foreach ($test in $tests) {
 Run the following from the project directory:
 
 ```cmd
-for %T in (test_dns_query_status.py test_dns_observation_comparison.py test_scan_comparison.py test_infrastructure_analysis.py test_ip_changes.py test_shared_source_ip.py test_multi_ip_changes.py test_provider_detection.py test_takeover_detection.py test_latest_dns_snapshot.py) do .\.venv\Scripts\python.exe %T
+for %T in (test_dns_query_status.py test_dns_observation_comparison.py test_scan_comparison.py test_infrastructure_analysis.py test_ip_changes.py test_shared_source_ip.py test_multi_ip_changes.py test_provider_detection.py test_takeover_detection.py test_latest_dns_snapshot.py test_cloudflare_dns.py) do .\.venv\Scripts\python.exe %T
 ```
 
 If you place this command in a `.bat` file, use `%%T` instead of `%T`.
@@ -317,7 +364,8 @@ test_shared_source_ip.py \
 test_multi_ip_changes.py \
 test_provider_detection.py \
 test_takeover_detection.py \
-test_latest_dns_snapshot.py
+test_latest_dns_snapshot.py \
+test_cloudflare_dns.py
 do
     python "$test_file" || break
 done
@@ -339,7 +387,7 @@ Windows verification included:
 - Execution of comparison commands.
 - Successful execution of the seven original regression test scripts.
 
-A separate fresh-clone test was also performed using Windows Command Prompt. The repository was cloned into a new directory, a new virtual environment was created, dependencies were installed, and the CLI help command was verified. All seven original regression test scripts subsequently passed in that fresh environment. The three provider/takeover/snapshot regression tests added in this development branch passed in GitHub Actions on Ubuntu with Python 3.12. They still require verification on Kali Linux and Windows before making platform-specific claims.
+A separate fresh-clone test was also performed using Windows Command Prompt. The repository was cloned into a new directory, a new virtual environment was created, dependencies were installed, and the CLI help command was verified. All seven original regression test scripts subsequently passed in that fresh environment. The ten regression tests in the preceding feature set passed in GitHub Actions on Ubuntu with Python 3.12 and on Kali Linux. The new Cloudflare API test is included in CI and still requires local execution on Kali and Windows before making platform-specific claims for the complete eleven-test suite.
 
 ## Limitations
 
@@ -354,6 +402,8 @@ A separate fresh-clone test was also performed using Windows Command Prompt. The
 - CDN/cloud/WAF identification is enrichment, not origin discovery. A provider match does not identify the origin server or prove that different hostnames share an owner.
 - CNAME provider suffix matches are hints and may be incomplete or outdated.
 - Takeover checks cover only a small curated fingerprint subset. A positive result is a potential indicator, not proof of exploitability; a negative result does not prove that a hostname is safe.
+- Cloudflare inventory requires a user-created API token with Zone DNS Read permission and a zone ID. The token is read from environment variables and is not stored by the application. API records are filtered to the requested domain and kept separate from public DNS observations.
+- Cloudflare-backed takeover checks inspect configured CNAME values, but they do not prove that a provider resource is claimable. Proxy status and provider-specific ownership conditions still require manual validation.
 - Takeover checks perform DNS lookups for candidate CNAME targets and limited HTTP/HTTPS checks for applicable fingerprints. Use them only within an authorised assessment scope.
 
 ## Responsible Use
