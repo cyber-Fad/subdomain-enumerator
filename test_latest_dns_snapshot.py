@@ -69,7 +69,8 @@ def test_unresolved_hostname_cname_is_available_for_analysis():
         snapshot = get_latest_dns_snapshot(TEST_DOMAIN)
 
         assert snapshot is not None
-        assert UNRESOLVED_HOST not in snapshot["ip_addresses"]
+        assert snapshot["ip_addresses"][UNRESOLVED_HOST]["A"] == []
+        assert snapshot["ip_addresses"][UNRESOLVED_HOST]["AAAA"] == []
         assert snapshot["cname_records"][UNRESOLVED_HOST] == [
             "legacy.elasticbeanstalk.com."
         ]
