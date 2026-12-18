@@ -5,6 +5,10 @@ fingerprints. A result is a candidate for manual validation, not proof of
 takeover or permission to claim the third-party resource.
 """
 
+# Selected provider fingerprints are adapted from EdOverflow/can-i-take-over-xyz.
+# Source: https://github.com/EdOverflow/can-i-take-over-xyz
+# License: CC BY 4.0 - https://creativecommons.org/licenses/by/4.0/
+
 import dns.exception
 import dns.resolver
 import requests
