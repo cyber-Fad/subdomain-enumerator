@@ -45,7 +45,8 @@ jobs:
             test_multi_ip_changes.py \
             test_provider_detection.py \
             test_takeover_detection.py \
-            test_latest_dns_snapshot.py
+            test_latest_dns_snapshot.py \
+            test_cloudflare_dns.py
           do
             echo "========== $test_file =========="
             python "$test_file"
