@@ -24,7 +24,7 @@ CNAME_PROVIDER_HINTS = (
     ("github.io", "GitHub Pages", "hosting"),
     ("herokuapp.com", "Heroku", "hosting"),
     ("trydiscourse.com", "Discourse", "hosting"),
-    ("cloudflare.net", "Cloudflare", "cdn"),
+    ("cdn.cloudflare.net", "Cloudflare", "cdn"),
 )
 
 
