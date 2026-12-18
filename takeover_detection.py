@@ -57,15 +57,20 @@ def _matches_suffix(target, suffix):
 
 def resolve_cname_target(target, lifetime=5):
     """Return resolves, nxdomain, no_answer, or error for a CNAME target."""
-    try:
-        dns.resolver.resolve(target, "A", lifetime=lifetime)
-        return "resolves"
-    except dns.resolver.NXDOMAIN:
-        return "nxdomain"
-    except dns.resolver.NoAnswer:
-        return "no_answer"
-    except dns.exception.DNSException:
-        return "error"
+    saw_no_answer = False
+
+    for record_type in ("A", "AAAA"):
+        try:
+            dns.resolver.resolve(target, record_type, lifetime=lifetime)
+            return "resolves"
+        except dns.resolver.NXDOMAIN:
+            return "nxdomain"
+        except dns.resolver.NoAnswer:
+            saw_no_answer = True
+        except dns.exception.DNSException:
+            return "error"
+
+    return "no_answer" if saw_no_answer else "error"
 
 
 def fetch_hostname_response(hostname, timeout=5):
