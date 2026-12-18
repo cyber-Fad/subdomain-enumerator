@@ -2,6 +2,7 @@ from cloudflare_dns import (
     CloudflareAPIError,
     fetch_zone_records,
     filter_records_for_domain,
+    find_zone_id_by_name,
     get_cloudflare_credentials,
 )
 
@@ -112,6 +113,90 @@ def test_fetch_multiple_pages():
     assert session.calls[1]["params"] == {"page": 2, "per_page": 2}
 
 
+def test_find_zone_id_by_exact_domain_name():
+    session = FakeSession([
+        FakeResponse({
+            "success": True,
+            "result": [
+                {
+                    "id": "a" * 32,
+                    "name": "example.com",
+                    "status": "active",
+                },
+                {
+                    "id": "b" * 32,
+                    "name": "example.com.attacker.test",
+                    "status": "active",
+                },
+            ],
+            "result_info": {"page": 1, "total_pages": 1},
+        })
+    ])
+
+    zone_id = find_zone_id_by_name(
+        "EXAMPLE.COM.",
+        "test-token",
+        session=session,
+    )
+
+    assert zone_id == "a" * 32
+    assert session.calls[0]["url"].endswith("/zones")
+    assert session.calls[0]["params"] == {
+        "name": "example.com",
+        "page": 1,
+        "per_page": 50,
+    }
+    assert session.calls[0]["headers"]["Authorization"] == (
+        "Bearer test-token"
+    )
+
+
+def test_zone_lookup_reports_no_matching_zone():
+    session = FakeSession([
+        FakeResponse({
+            "success": True,
+            "result": [],
+            "result_info": {"page": 1, "total_pages": 1},
+        })
+    ])
+
+    try:
+        find_zone_id_by_name(
+            "not-in-account.example",
+            "test-token",
+            session=session,
+        )
+    except CloudflareAPIError as error:
+        assert "No Cloudflare zone named" in str(error)
+    else:
+        raise AssertionError("Expected missing-zone error.")
+
+
+def test_zone_lookup_reports_ambiguous_matching_zones():
+    session = FakeSession([
+        FakeResponse({
+            "success": True,
+            "result": [
+                {"id": "a" * 32, "name": "example.com"},
+                {"id": "b" * 32, "name": "example.com"},
+            ],
+            "result_info": {"page": 1, "total_pages": 1},
+        })
+    ])
+
+    try:
+        find_zone_id_by_name(
+            "example.com",
+            "test-token",
+            session=session,
+        )
+    except CloudflareAPIError as error:
+        assert "More than one accessible Cloudflare zone" in str(error)
+        assert "CLOUDFLARE_ZONE_ID" in str(error)
+    else:
+        raise AssertionError("Expected ambiguous-zone error.")
+
+
 def test_failed_cloudflare_response_raises_clear_error():
     session = FakeSession([
         FakeResponse({
@@ -133,19 +218,23 @@ def test_failed_cloudflare_response_raises_clear_error():
         raise AssertionError("Expected CloudflareAPIError.")
 
 
-def test_credentials_require_both_values():
+def test_credentials_require_only_token_unless_zone_override_is_set():
     try:
         get_cloudflare_credentials(environ={})
     except CloudflareAPIError as error:
         assert "CLOUDFLARE_API_TOKEN" in str(error)
-        assert "CLOUDFLARE_ZONE_ID" in str(error)
+        assert "CLOUDFLARE_ZONE_ID" not in str(error)
     else:
-        raise AssertionError("Expected missing-credentials error.")
+        raise AssertionError("Expected missing-token error.")
 
     assert get_cloudflare_credentials(environ={
         "CLOUDFLARE_API_TOKEN": "token",
-        "CLOUDFLARE_ZONE_ID": "zone",
-    }) == ("token", "zone")
+    }) == ("token", None)
+
+    assert get_cloudflare_credentials(environ={
+        "CLOUDFLARE_API_TOKEN": "token",
+        "CLOUDFLARE_ZONE_ID": "manual-zone-id",
+    }) == ("token", "manual-zone-id")
 
 
 def test_filter_keeps_only_records_in_requested_zone():
@@ -169,7 +258,10 @@ def test_filter_keeps_only_records_in_requested_zone():
 if __name__ == "__main__":
     test_fetch_single_page_and_select_fields()
     test_fetch_multiple_pages()
+    test_find_zone_id_by_exact_domain_name()
+    test_zone_lookup_reports_no_matching_zone()
+    test_zone_lookup_reports_ambiguous_matching_zones()
     test_failed_cloudflare_response_raises_clear_error()
-    test_credentials_require_both_values()
+    test_credentials_require_only_token_unless_zone_override_is_set()
     test_filter_keeps_only_records_in_requested_zone()
     print("ALL CLOUDFLARE DNS TESTS PASSED.")
