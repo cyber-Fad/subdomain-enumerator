@@ -27,6 +27,12 @@ from provider_detection import (
     run_cdncheck,
 )
 from takeover_detection import detect_takeover_candidates
+from cloudflare_dns import (
+    CloudflareAPIError,
+    fetch_zone_records,
+    filter_records_for_domain,
+    get_cloudflare_credentials,
+)
 
 
 # PROJECT PATHS
@@ -503,33 +509,130 @@ def run_provider_analysis(domain):
     return 0
 
 
-def run_takeover_analysis(domain):
-    snapshot = get_latest_dns_snapshot(domain)
+def load_cloudflare_records(domain):
+    """Retrieve read-only Cloudflare DNS records for the requested domain."""
+    api_token, zone_id = get_cloudflare_credentials()
+    zone_records = fetch_zone_records(api_token, zone_id)
+    return filter_records_for_domain(zone_records, domain)
 
-    if snapshot is None:
-        print("[-] No stored scan exists for this domain.")
+
+def run_cloudflare_dns_analysis(domain):
+    try:
+        records = load_cloudflare_records(domain)
+    except CloudflareAPIError as error:
+        print(f"[-] Cloudflare DNS inventory unavailable: {error}")
+        return 1
+
+    print("\n========== CLOUDFLARE DNS INVENTORY ==========")
+    print(f"Domain: {domain}")
+    print("Source: Cloudflare DNS Records API (read-only)")
+
+    if not records:
+        print(
+            "\n[=] No records for this domain were returned. "
+            "Check that CLOUDFLARE_ZONE_ID identifies the correct zone."
+        )
+        print("\n==============================================")
         return 0
 
-    observations = snapshot["cname_observations"]
+    for record in sorted(
+        records,
+        key=lambda item: (
+            item["name"].lower(),
+            item["type"],
+            str(item.get("content") or ""),
+        ),
+    ):
+        content = record.get("content")
+        print(f"\nHostname: {record['name']}")
+        print(f"    Type: {record['type']}")
+        print(f"    Content: {content if content is not None else '(not supplied)'}")
+
+        if record.get("proxied") is not None:
+            print(f"    Cloudflare proxy: {'enabled' if record['proxied'] else 'disabled'}")
+
+        ttl = record.get("ttl")
+        if ttl is not None:
+            print(f"    TTL: {'Automatic' if ttl == 1 else ttl}")
+
+    print(f"\n[+] Records retrieved: {len(records)}")
+    print("\n==============================================")
+    return 0
+
+
+def run_takeover_analysis(domain, use_cloudflare=False):
+    proxied_by_hostname = {}
+
+    if use_cloudflare:
+        try:
+            records = load_cloudflare_records(domain)
+        except CloudflareAPIError as error:
+            print(f"[-] Cloudflare DNS inventory unavailable: {error}")
+            return 1
+
+        observations = [
+            {
+                "hostname": record["name"],
+                "cname_target": record["content"],
+            }
+            for record in records
+            if (
+                record["type"] == "CNAME"
+                and isinstance(record.get("content"), str)
+                and record["content"].strip()
+            )
+        ]
+        proxied_by_hostname = {
+            record["name"]: record.get("proxied")
+            for record in records
+            if record["type"] == "CNAME"
+        }
+        source_description = "Cloudflare zone DNS inventory (live API)"
+        scan_description = "Live Cloudflare zone inventory"
+    else:
+        snapshot = get_latest_dns_snapshot(domain)
+
+        if snapshot is None:
+            print("[-] No stored scan exists for this domain.")
+            return 0
+
+        observations = snapshot["cname_observations"]
+        source_description = "Public DNS observations from stored scan"
+        scan_description = (
+            f"Scan: #{snapshot['scan_id']} ({snapshot['scan_time']})"
+        )
 
     if not observations:
-        print("[=] The latest scan contains no CNAME observations.")
+        print(
+            "[=] No CNAME observations are available from "
+            + ("the Cloudflare zone inventory." if use_cloudflare else "the latest scan.")
+        )
         return 0
 
     findings = detect_takeover_candidates(observations)
 
     print("\n========== SUBDOMAIN TAKEOVER CANDIDATES ==========")
     print(f"Domain: {domain}")
-    print(f"Scan: #{snapshot['scan_id']} ({snapshot['scan_time']})")
+    print(f"Source: {source_description}")
+    print(scan_description)
 
     if not findings:
         print("\n[=] No configured takeover fingerprints matched.")
     else:
         for finding in findings:
-            print(f"\n[!] Potential takeover: {finding['hostname']}")
+            hostname = finding["hostname"]
+            print(f"\n[!] Potential takeover: {hostname}")
             print(f"    CNAME target: {finding['cname_target']}")
             print(f"    Service: {finding['service']}")
             print(f"    Evidence: {finding['evidence']}")
+
+            if use_cloudflare:
+                proxy_state = proxied_by_hostname.get(hostname)
+                if proxy_state is True:
+                    print("    Cloudflare proxy: enabled")
+                elif proxy_state is False:
+                    print("    Cloudflare proxy: disabled")
+
             print(
                 "    Classification: potential takeover; "
                 "manual validation required."
@@ -705,11 +808,22 @@ def build_argument_parser():
     )
     provider_parser.add_argument("domain")
 
+    cloudflare_parser = subparsers.add_parser(
+        "cloudflare-dns",
+        help="List DNS records from a read-only Cloudflare zone inventory."
+    )
+    cloudflare_parser.add_argument("domain")
+
     takeover_parser = subparsers.add_parser(
         "takeover-check",
-        help="Check stored CNAME observations for takeover indicators."
+        help="Check CNAME observations for takeover indicators."
     )
     takeover_parser.add_argument("domain")
+    takeover_parser.add_argument(
+        "--cloudflare",
+        action="store_true",
+        help="Use live Cloudflare zone DNS records instead of public DNS observations."
+    )
 
     return parser
 
@@ -743,8 +857,14 @@ def main():
     if args.command == "providers":
         return run_provider_analysis(domain)
 
+    if args.command == "cloudflare-dns":
+        return run_cloudflare_dns_analysis(domain)
+
     if args.command == "takeover-check":
-        return run_takeover_analysis(domain)
+        return run_takeover_analysis(
+            domain,
+            use_cloudflare=args.cloudflare,
+        )
 
     return 0
 
